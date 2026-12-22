@@ -1,0 +1,37 @@
+CI GROUP PDF Editor
+===================
+Programa GRATUITO para ver y editar PDFs en Windows.
+Creado por Luis Eduardo Quintana García / CI GROUP.
+
+INSTALAR EN 3 PASOS
+-------------------
+1. Descomprime este ZIP en una carpeta de tu computadora
+   (por ejemplo, en Documentos). No lo abras dentro del ZIP.
+   Si Windows bloquea el ZIP: clic derecho en el ZIP,
+   Propiedades, marca "Desbloquear" y Aceptar.
+2. Abre la carpeta y haz doble clic en INSTALAR.bat.
+   La primera vez necesita internet y puede tardar unos
+   minutos. No necesitas ser administrador.
+   Si Windows muestra un aviso azul de SmartScreen, dale
+   "Más información" y luego "Ejecutar de todas formas".
+3. Al terminar, el programa se abre solo y queda un acceso
+   directo con el logo CI GROUP en tu Escritorio.
+   En la instalación te pregunta si quieres que tus PDF
+   se abran con doble clic en este programa; tú decides.
+
+Después de instalar ya no necesitas internet para usarlo.
+Para abrirlo siempre usa el acceso directo del Escritorio
+o el archivo INICIAR.bat de esta carpeta.
+No borres esta carpeta: ahí vive el programa instalado.
+
+¿QUÉ HACE?
+----------
+- Ver y editar texto de un PDF marcando el área con el cursor
+- Añadir texto, imágenes y figuras, moverlas y cambiar tamaño
+- Buscar palabras y números, OCR para documentos escaneados
+- Resaltar, subrayar, notas, sellos, enlaces y firma con imagen
+- Unir, partir, comprimir y convertir a Word y Excel
+- Abrir varios PDFs a la vez en pestañas
+- Al guardar no pone sellos ni marcas de agua
+
+El detalle completo de cada herramienta está en README.txt.
