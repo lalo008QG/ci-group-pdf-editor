@@ -608,3 +608,12 @@ NOVEDADES: EDITAR POR AREA MARCADA CON EL CURSOR
 - El encabezado de la app dice solo "CI GROUP" junto al
   simbolo del logo; el titulo de la ventana y el acceso
   directo siguen con el nombre completo del programa.
+
+ACTUALIZACIONES (v1.0.3)
+Al abrir, el programa avisa solo si hay una version nueva.
+Dale "Actualizar ahora" y se actualiza solo con un clic:
+descarga, verifica e instala sin que tengas que descargar
+ni pegar carpetas. Al terminar dale "Reiniciar ahora".
+Tambien puedes revisar a mano en Archivo > Buscar
+actualizacion. Tus documentos y tu instalacion (venv)
+quedan igual.

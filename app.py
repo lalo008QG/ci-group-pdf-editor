@@ -237,7 +237,7 @@ from PIL import Image, ImageDraw, ImageTk
 import pdfcore
 
 APP_NAME = "CI GROUP PDF Editor"
-APP_VERSION = "1.0.2"
+APP_VERSION = "1.0.3"
 # Actualizaciones: cada Release nuevo en GitHub avisa solo al
 # abrir el programa (en segundo plano, sin trabar ni molestar
 # si no hay internet).
@@ -275,18 +275,188 @@ def _check_latest_release():
             if _version_tuple(tag) <= _version_tuple(APP_VERSION):
                 return {}
             url = data.get("html_url") or UPDATE_DOWNLOAD_URL
+            assets = {}
             for asset in data.get("assets") or []:
                 name = (asset.get("name") or "").lower()
-                if name.endswith((".exe", ".zip")):
-                    url = asset.get("browser_download_url") or url
-                    break
+                info_asset = {
+                    "url": asset.get("browser_download_url") or "",
+                    "size": asset.get("size") or 0,
+                    "digest": asset.get("digest") or "",
+                    "name": asset.get("name") or "",
+                }
+                if name.endswith(".zip"):
+                    assets["zip"] = info_asset
+                elif name.endswith(".exe"):
+                    assets["exe"] = info_asset
             return {"version": tag.lstrip("vV"),
                     "url": url,
+                    "assets": assets,
                     "notes": (data.get("body") or "").strip()}
         except Exception:
             if intento < 2:
                 time.sleep(2)
     return None
+
+
+def _is_frozen_exe():
+    """True si corre como el .exe unico de PyInstaller."""
+    return bool(getattr(sys, "frozen", False))
+
+
+def _install_dir():
+    """Carpeta donde vive el programa instalado: junto al
+    .exe, o junto a app.py en la instalacion ZIP."""
+    if _is_frozen_exe():
+        return os.path.dirname(os.path.abspath(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _download_update_file(url, dest, expected_size=0,
+                          digest="", progress=None,
+                          cancel=None):
+    """Descarga con progreso y verifica tamano y SHA-256
+    (si el Release lo trae) ANTES de tocar nada instalado.
+    Lanza excepcion si algo no cuadra; el archivo parcial
+    se borra."""
+    import hashlib
+    import urllib.request
+    req = urllib.request.Request(
+        url, headers={"User-Agent": "CI-GROUP-PDF-Editor/"
+                      + APP_VERSION})
+    sha = hashlib.sha256()
+    total = 0
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp, \
+                open(dest, "wb") as out:
+            length = resp.headers.get("Content-Length")
+            total_esperado = expected_size or (
+                int(length) if length and length.isdigit() else 0)
+            while True:
+                if cancel is not None and cancel():
+                    raise RuntimeError("descarga cancelada")
+                chunk = resp.read(262144)
+                if not chunk:
+                    break
+                out.write(chunk)
+                sha.update(chunk)
+                total += len(chunk)
+                if progress:
+                    progress(total, total_esperado)
+    except Exception:
+        try:
+            os.remove(dest)
+        except Exception:
+            pass
+        raise
+    if expected_size and total != expected_size:
+        os.remove(dest)
+        raise RuntimeError(
+            "la descarga quedo incompleta "
+            f"({total} de {expected_size} bytes)")
+    if digest and ":" in digest:
+        algo, esperado = digest.split(":", 1)
+        if algo.lower() == "sha256" and \
+                sha.hexdigest().lower() != esperado.lower():
+            os.remove(dest)
+            raise RuntimeError(
+                "la descarga no paso la verificacion de "
+                "integridad (SHA-256)")
+    return total
+
+
+def _apply_zip_update(zip_path, install_dir,
+                      expected_version=""):
+    """Reemplaza los archivos del programa con los del ZIP
+    instalador, conservando venv y archivos del usuario.
+    Respalda lo reemplazado y, si algo falla a la mitad,
+    regresa todo como estaba. Devuelve la lista de
+    archivos actualizados."""
+    import re
+    import shutil
+    import tempfile
+    import zipfile
+    staging = tempfile.mkdtemp(prefix="cigroup-update-")
+    backup = tempfile.mkdtemp(prefix="cigroup-backup-")
+    reemplazados = []   # (destino, respaldo o None)
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            for member in zf.infolist():
+                name = member.filename.replace("\\", "/")
+                if name.endswith("/") or not name.strip():
+                    continue
+                partes = [p for p in name.split("/")
+                          if p not in ("", ".")]
+                if ".." in partes or name.startswith("/"):
+                    raise RuntimeError(
+                        "el paquete trae rutas no seguras")
+                destino_stage = os.path.join(staging, *partes)
+                os.makedirs(os.path.dirname(destino_stage),
+                            exist_ok=True)
+                with zf.open(member) as src, \
+                        open(destino_stage, "wb") as dst:
+                    shutil.copyfileobj(src, dst)
+        # Raiz del paquete: la carpeta que trae app.py
+        raiz = None
+        for base, _dirs, files in os.walk(staging):
+            if "app.py" in files and "pdfcore.py" in files:
+                raiz = base
+                break
+        if raiz is None:
+            raise RuntimeError(
+                "el paquete no trae el programa completo")
+        with open(os.path.join(raiz, "app.py"),
+                  encoding="utf-8", errors="ignore") as f:
+            m = re.search(r'^APP_VERSION\s*=\s*"([^"]+)"',
+                          f.read(), re.M)
+        version_paquete = m.group(1) if m else ""
+        if _version_tuple(version_paquete) <= \
+                _version_tuple(APP_VERSION):
+            raise RuntimeError(
+                "el paquete no es una version mas nueva")
+        if expected_version and \
+                _version_tuple(version_paquete) != \
+                _version_tuple(expected_version):
+            raise RuntimeError(
+                "el paquete no es la version anunciada")
+        for base, dirs, files in os.walk(raiz):
+            dirs[:] = [d for d in dirs
+                       if d not in ("venv", "__pycache__", ".git")]
+            rel = os.path.relpath(base, raiz)
+            for nombre in files:
+                origen = os.path.join(base, nombre)
+                destino = os.path.join(
+                    install_dir,
+                    nombre if rel == "." else
+                    os.path.join(rel, nombre))
+                os.makedirs(os.path.dirname(destino),
+                            exist_ok=True)
+                respaldo = None
+                if os.path.exists(destino):
+                    respaldo = os.path.join(
+                        backup,
+                        os.path.relpath(destino, install_dir))
+                    os.makedirs(os.path.dirname(respaldo),
+                                exist_ok=True)
+                    shutil.copy2(destino, respaldo)
+                temporal = destino + ".actualizando"
+                shutil.copy2(origen, temporal)
+                os.replace(temporal, destino)
+                reemplazados.append((destino, respaldo))
+        return [d for d, _b in reemplazados]
+    except Exception:
+        # Regresar todo como estaba
+        for destino, respaldo in reversed(reemplazados):
+            try:
+                if respaldo and os.path.exists(respaldo):
+                    shutil.copy2(respaldo, destino)
+                elif os.path.exists(destino):
+                    os.remove(destino)
+            except Exception:
+                pass
+        raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+        shutil.rmtree(backup, ignore_errors=True)
 
 
 # Zoom con el que abre cada PDF (Luis: por defecto 100%, sin
@@ -1883,25 +2053,325 @@ class App(tk.Tk):
         mensaje = (
             f"Ya salió la versión {info['version']} y tú tienes "
             f"la {APP_VERSION}.\n\n"
-            "Descárgala y pega la carpeta nueva encima de la "
-            "anterior, sin borrarla. No pierdes nada.")
+            "Dale «Actualizar ahora» y el programa se "
+            "actualiza solo, sin descargar ni pegar carpetas. "
+            "No pierdes nada.")
         if notas:
             mensaje += "\n\nNovedades:\n" + notas
         choice = _run_dialog(
             self, "CI GROUP", mensaje,
-            buttons=[("Descargar actualización", "download",
+            buttons=[("Actualizar ahora", "update",
                       True, "save"),
                      ("Ahora no", "later", False)],
             heading="Hay una actualización de "
                     "CI GROUP PDF Editor",
             kind="info", cancel_value="later")
-        if choice == "download":
-            try:
-                import webbrowser
-                webbrowser.open(info.get("url")
-                                or UPDATE_DOWNLOAD_URL)
-            except Exception:
-                pass
+        if choice == "update":
+            self._start_update(info)
+
+    def _start_update(self, info):
+        """Actualizacion con un clic: descarga el paquete del
+        Release, lo verifica y lo instala en su propia
+        carpeta conservando venv y datos. Progreso centrado;
+        si algo falla, todo queda como estaba."""
+        if getattr(self, "_updating", False):
+            return
+        # Cambios sin guardar: preguntar antes, como al cerrar
+        for i in range(len(self.tabs)):
+            self._activate_tab(i)
+            if not self._confirm_discard("actualizar"):
+                self.set_status(
+                    "Actualización cancelada: guarda tus "
+                    "cambios y vuelve a intentarlo.")
+                return
+        assets = info.get("assets") or {}
+        frozen = _is_frozen_exe()
+        asset = assets.get("exe" if frozen else "zip") or {}
+        if not asset.get("url"):
+            elegido = _run_dialog(
+                self, "CI GROUP",
+                "No se encontró el paquete de actualización "
+                "para esta instalación. Puedes bajarlo a mano "
+                "desde la página de descargas.",
+                buttons=[("Abrir página de descarga", "web",
+                          True),
+                         ("Cerrar", "close", False)],
+                heading="Actualización manual",
+                kind="info", cancel_value="close")
+            if elegido == "web":
+                self._open_download_page()
+            return
+        self._updating = True
+        job = {"cancel": False, "done": False, "error": None,
+               "staged_exe": None, "version": info["version"]}
+        win, body = _dialog_shell(
+            self, "Actualizando CI GROUP PDF Editor",
+            lambda: job.__setitem__("cancel", True))
+        content = tk.Frame(body, bg=PANEL_BG)
+        content.pack(fill=tk.BOTH, expand=True, padx=24,
+                     pady=20)
+        _dialog_icon_badge(win, content, "info").pack(
+            side=tk.LEFT, anchor=tk.N, padx=(0, 16))
+        textos = tk.Frame(content, bg=PANEL_BG)
+        textos.pack(side=tk.LEFT, fill=tk.BOTH, expand=True)
+        label = tk.Label(
+            textos,
+            text=f"Actualizando a la versión "
+                 f"{info['version']}…",
+            font=("Segoe UI", 12, "bold"), bg=PANEL_BG,
+            fg=TEXT, justify=tk.LEFT, anchor=tk.NW,
+            wraplength=400, height=2)
+        label.pack(anchor=tk.W, pady=(2, 10))
+        try:
+            _style = ttk.Style(self)
+            _style.configure(
+                "Ci.Horizontal.TProgressbar",
+                troughcolor="#e6eef6", background=ACCENT,
+                bordercolor=BORDER, lightcolor=ACCENT,
+                darkcolor=ACCENT, thickness=14)
+        except Exception:
+            pass
+        bar = ttk.Progressbar(
+            textos, length=400, maximum=100,
+            mode="determinate",
+            style="Ci.Horizontal.TProgressbar")
+        bar.pack(anchor=tk.W, fill=tk.X)
+        sub = tk.Label(textos, text="Descargando…",
+                       font=FONT, bg=PANEL_BG, fg=MUTED,
+                       justify=tk.LEFT, anchor=tk.W,
+                       wraplength=400)
+        sub.pack(anchor=tk.W, pady=(8, 0))
+        footer = _dialog_footer(win)
+        btn_frame = tk.Frame(footer, bg=PANEL_HEAD_BG)
+        btn_frame.pack(side=tk.RIGHT, padx=16, pady=12)
+        cancel_btn = _dialog_button(
+            btn_frame, "Cancelar",
+            lambda: job.__setitem__("cancel", True))
+        cancel_btn.pack(side=tk.LEFT, padx=(8, 0))
+        job.update({"win": win, "label": label, "bar": bar,
+                    "sub": sub, "btn_frame": btn_frame,
+                    "cancel_btn": cancel_btn})
+        win.minsize(520, 0)
+        _center_dialog(win, self)
+        win.deiconify()
+        win.update_idletasks()
+        _center_dialog(win, self)
+        win.lift()
+        try:
+            win.grab_set()
+        except Exception:
+            pass
+        import queue
+        import threading
+        cola = queue.Queue()
+        job["queue"] = cola
+        threading.Thread(
+            target=self._update_worker,
+            args=(job, info, asset, frozen),
+            daemon=True).start()
+        self.after(120, lambda: self._update_poll(job))
+
+    def _update_worker(self, job, info, asset, frozen):
+        """Hilo: descargar, verificar e instalar. Nunca toca
+        Tkinter; avisa por la cola."""
+        import os as _os
+        import tempfile
+        cola = job["queue"]
+        tmp = None
+        try:
+            sufijo = ".exe" if frozen else ".zip"
+            fd, tmp = tempfile.mkstemp(
+                prefix="cigroup-update-", suffix=sufijo)
+            _os.close(fd)
+
+            def progress(hecho, total):
+                cola.put(("progress", hecho, total))
+
+            _download_update_file(
+                asset["url"], tmp,
+                expected_size=asset.get("size") or 0,
+                digest=asset.get("digest") or "",
+                progress=progress,
+                cancel=lambda: job["cancel"])
+            if job["cancel"]:
+                raise RuntimeError("descarga cancelada")
+            cola.put(("installing",))
+            if frozen:
+                # .exe unico: dejar el nuevo junto al actual;
+                # un ayudante lo reemplaza al cerrar y
+                # reabre ya actualizado.
+                destino = _os.path.join(
+                    _install_dir(),
+                    "CI GROUP PDF Editor.nuevo.exe")
+                import shutil
+                shutil.copy2(tmp, destino)
+                job["staged_exe"] = destino
+            else:
+                _apply_zip_update(
+                    tmp, _install_dir(),
+                    expected_version=info["version"])
+            cola.put(("done",))
+        except Exception as exc:
+            cola.put(("error", str(exc)))
+        finally:
+            if tmp:
+                try:
+                    _os.remove(tmp)
+                except Exception:
+                    pass
+
+    def _update_poll(self, job):
+        import queue
+        cola = job["queue"]
+        try:
+            while True:
+                evento = cola.get_nowait()
+                if evento[0] == "progress":
+                    _t, hecho, total = evento
+                    if total:
+                        pct = min(100, hecho * 100 // total)
+                        job["bar"].config(value=pct)
+                        job["sub"].config(
+                            text=f"Descargando… {pct}% "
+                                 f"({hecho // 1024} de "
+                                 f"{total // 1024} KB)")
+                    else:
+                        job["sub"].config(
+                            text=f"Descargando… "
+                                 f"{hecho // 1024} KB")
+                elif evento[0] == "installing":
+                    job["bar"].config(value=100)
+                    job["sub"].config(
+                        text="Instalando la actualización…")
+                    job["cancel_btn"].config(state=tk.DISABLED)
+                elif evento[0] == "done":
+                    self._update_finish(job, ok=True)
+                    return
+                elif evento[0] == "error":
+                    self._update_finish(
+                        job, ok=False, error=evento[1])
+                    return
+        except queue.Empty:
+            pass
+        if job["win"].winfo_exists():
+            self.after(120, lambda: self._update_poll(job))
+
+    def _update_finish(self, job, ok, error=""):
+        self._updating = False
+        win = job["win"]
+        if not win.winfo_exists():
+            return
+        for btn in list(job["btn_frame"].winfo_children()):
+            btn.destroy()
+        if ok:
+            job["label"].config(
+                text=f"¡Listo! Ya tienes la versión "
+                     f"{job['version']}.")
+            job["bar"].config(value=100)
+            job["sub"].config(
+                text="Reinicia el programa para usar la "
+                     "versión nueva. Tus documentos y tu "
+                     "instalación quedan igual.")
+            _dialog_button(
+                job["btn_frame"], "Reiniciar ahora",
+                lambda: self._restart_after_update(job),
+                primary=True, icon="save").pack(
+                    side=tk.LEFT, padx=(8, 0))
+            _dialog_button(
+                job["btn_frame"], "Después",
+                win.destroy).pack(side=tk.LEFT, padx=(8, 0))
+        else:
+            job["label"].config(
+                text="No se pudo actualizar.")
+            job["sub"].config(
+                text=f"{error}\n\nTu programa quedó como "
+                     "estaba, sin cambios. Revisa tu internet "
+                     "e inténtalo otra vez, o descarga la "
+                     "versión nueva a mano.")
+            _dialog_button(
+                job["btn_frame"], "Abrir página de descarga",
+                lambda: self._open_download_page(win),
+                primary=True).pack(side=tk.LEFT, padx=(8, 0))
+            _dialog_button(
+                job["btn_frame"], "Cerrar",
+                win.destroy).pack(side=tk.LEFT, padx=(8, 0))
+        _center_dialog(win, self)
+        win.lift()
+
+    def _open_download_page(self, win=None):
+        try:
+            import webbrowser
+            webbrowser.open(UPDATE_DOWNLOAD_URL)
+        except Exception:
+            pass
+        if win is not None and win.winfo_exists():
+            win.destroy()
+
+    def _restart_after_update(self, job):
+        """Reabre el programa ya actualizado y cierra esta
+        ventana. Conserva los PDFs abiertos con ruta."""
+        import subprocess
+        rutas = [t.get("path") for t in self.tabs
+                 if t.get("path") and os.path.exists(t["path"])]
+        try:
+            if job.get("staged_exe"):
+                self._restart_exe_helper(
+                    job["staged_exe"], rutas)
+            elif sys.platform == "win32":
+                # INICIAR.bat revisa librerias por si la
+                # version nueva pide alguna mas.
+                iniciar = os.path.join(_install_dir(),
+                                       "INICIAR.bat")
+                if os.path.exists(iniciar):
+                    subprocess.Popen(
+                        ["cmd", "/c", iniciar] + rutas,
+                        cwd=_install_dir())
+                else:
+                    subprocess.Popen(
+                        [sys.executable,
+                         os.path.join(_install_dir(), "app.py")]
+                        + rutas, cwd=_install_dir())
+            else:
+                subprocess.Popen(
+                    [sys.executable,
+                     os.path.join(_install_dir(), "app.py")]
+                    + rutas, cwd=_install_dir())
+        except Exception:
+            _run_dialog(
+                self, "CI GROUP",
+                "La actualización quedó instalada. Cierra el "
+                "programa y vuelve a abrirlo para usar la "
+                "versión nueva.",
+                buttons=[("Aceptar", "ok", True)],
+                heading="Actualización instalada",
+                kind="info", cancel_value="ok")
+            return
+        self.destroy()
+
+    def _restart_exe_helper(self, staged_exe, rutas):
+        """Ayudante .bat: espera a que este .exe cierre,
+        pone el nuevo en su lugar y lo abre."""
+        import subprocess
+        import tempfile
+        destino = os.path.abspath(sys.executable)
+        args = " ".join(f'"{r}"' for r in rutas)
+        fd, bat = tempfile.mkstemp(
+            prefix="cigroup-actualizar-", suffix=".bat")
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write("@echo off\r\n")
+            f.write(":esperar\r\n")
+            f.write(f'tasklist /FI "PID eq {os.getpid()}" '
+                    f'| find "{os.getpid()}" >nul && '
+                    f'(ping -n 2 127.0.0.1 >nul & '
+                    f'goto esperar)\r\n')
+            f.write(f'move /Y "{staged_exe}" '
+                    f'"{destino}" >nul\r\n')
+            f.write(f'start "" "{destino}" {args}\r\n')
+            f.write('del "%~f0"\r\n')
+        subprocess.Popen(
+            ["cmd", "/c", bat],
+            creationflags=getattr(subprocess,
+                                  "CREATE_NO_WINDOW", 0))
 
     def _open_initial_files(self):
         files, self._initial_files = self._initial_files, []
