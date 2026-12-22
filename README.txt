@@ -168,18 +168,19 @@ COMO SE USA
   avisa. Si una fuente no esta instalada en tu compu, se usa
   una letra parecida incrustada y tambien te avisa abajo.
 - COPIAR FORMATO, LA BROCHA TIPO WORD (pestana Inicio ->
-  "Copiar formato"): da clic en el texto que te gusta como
-  se ve y se copia su formato (letra, tamano, negrita,
-  cursiva, subrayado, color y alineacion). La barra de
-  formato se llena con ese formato y el cursor se vuelve
-  brocha. Luego da clic o arrastra sobre otro texto (una
-  palabra, un renglon, un area marcada o una caja de texto)
-  y se pone igual, sin cambiar las palabras ni desacomodar
-  nada. Si estas editando un texto y ya traias un formato
-  copiado, el boton se lo aplica ahi mismo. Doble clic en
-  el boton = la brocha se queda activa para aplicar varias
-  veces; Esc o cambiar de herramienta la apaga. Entra en
-  deshacer (Ctrl+Z) y en el aviso de cambios sin guardar.
+  "Copiar formato"): el programa te guia con un aviso azul
+  arriba de la hoja. Paso 1 de 2: da clic en el texto que
+  te gusta como se ve y se copia su formato (letra, tamano,
+  negrita, cursiva, subrayado, color y alineacion); ese
+  texto queda marcado con recuadro azul y el aviso cambia a
+  "Formato copiado". Paso 2 de 2: da clic en la palabra, o
+  arrastra sobre todo el texto, que quieres que se ponga
+  igual, sin cambiar las palabras ni desacomodar nada.
+  Cada vez que activas la brocha empieza de nuevo en el
+  Paso 1. Doble clic en el boton = se queda activa para
+  aplicar varias veces; Esc, el boton otra vez o el boton
+  Cancelar del aviso la apaga. Entra en deshacer (Ctrl+Z)
+  y en el aviso de cambios sin guardar.
 
 HERRAMIENTAS DE LA CINTA
 ------------------------

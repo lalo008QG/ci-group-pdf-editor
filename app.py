@@ -237,7 +237,7 @@ from PIL import Image, ImageDraw, ImageTk
 import pdfcore
 
 APP_NAME = "CI GROUP PDF Editor"
-APP_VERSION = "1.0.0"
+APP_VERSION = "1.0.1"
 # Actualizaciones: cada Release nuevo en GitHub avisa solo al
 # abrir el programa (en segundo plano, sin trabar ni molestar
 # si no hay internet).
@@ -1660,6 +1660,8 @@ class App(tk.Tk):
         self._brush_lock = False
         self._brush_drag = None
         self._brush_btn_at = 0.0
+        self._brush_banner = None
+        self._brush_banner_label = None
         # Miniaturas
         self.thumb_photos = {}   # pageno -> PhotoImage (cache)
         self.thumb_frames = []   # compat: lista de posiciones
@@ -3658,9 +3660,7 @@ class App(tk.Tk):
             return  # el editor maneja su propio Esc
         if self.tool == "copiar_formato":
             # Esc apaga la brocha, como en Word.
-            self._brush_lock = False
-            self.set_tool("mano")
-            self.set_status("🖌 Copiar formato apagado.")
+            self._brush_cancel()
             return "break"
         if getattr(self, "_wide", False):
             self.toggle_wide(False)
@@ -3689,6 +3689,8 @@ class App(tk.Tk):
             # Cambiar de herramienta apaga la brocha fijada.
             self._brush_lock = False
             self._brush_drag = None
+            self._brush_fmt = None
+            self._brush_banner_hide()
         if tool not in ("editar", "anadir_texto"):
             # Si estaba escribiendo en una caja de texto, el texto
             # se aplica (no se pierde) antes de cambiar.
@@ -7352,6 +7354,65 @@ class App(tk.Tk):
         return False
 
     # ---------- Copiar formato (brocha tipo Word) ----------
+    def _brush_banner_show(self, text):
+        """Aviso grande arriba de la hoja guiando la brocha:
+        Paso 1 copiar, Paso 2 aplicar. La barra de estado de
+        abajo sola no se notaba y Luis no sabia en que paso iba."""
+        try:
+            if self._brush_banner is None:
+                banner = tk.Frame(
+                    self.viewer_panel, bg=ACCENT,
+                    highlightthickness=1,
+                    highlightbackground=ACCENT_DARK)
+                self._brush_banner_label = tk.Label(
+                    banner, text="", font=("Segoe UI", 11, "bold"),
+                    bg=ACCENT, fg="white", padx=12, pady=6,
+                    wraplength=640, justify=tk.LEFT)
+                self._brush_banner_label.pack(side=tk.LEFT)
+                tk.Button(
+                    banner, text="✕ Cancelar", font=FONT_SMALL,
+                    bg=ACCENT, fg="white", relief=tk.FLAT, bd=0,
+                    padx=8, pady=4, cursor="hand2",
+                    activebackground=ACCENT_DARK,
+                    activeforeground="white",
+                    command=self._brush_cancel).pack(
+                        side=tk.RIGHT, padx=(0, 4))
+                self._brush_banner = banner
+            self._brush_banner_label.config(text=text)
+            self._brush_banner.place(relx=0.5, y=8, anchor="n")
+            self._brush_banner.lift()
+        except Exception:
+            pass
+
+    def _brush_banner_hide(self):
+        try:
+            if self._brush_banner is not None:
+                self._brush_banner.place_forget()
+            self.canvas.delete("brush_source")
+        except Exception:
+            pass
+
+    def _brush_cancel(self):
+        self._brush_lock = False
+        self._brush_fmt = None
+        self.set_tool("mano")
+        self.set_status("Copiar formato cancelado.")
+
+    def _brush_mark_source(self, rect):
+        """Marca con recuadro azul el texto del que se copio
+        el formato, para que se vea que el Paso 1 si se hizo."""
+        try:
+            self.canvas.delete("brush_source")
+            z = self.zoom
+            self.canvas.create_rectangle(
+                rect[0] * z - 3, rect[1] * z - 3,
+                rect[2] * z + 3, rect[3] * z + 3,
+                outline=SEL_BLUE, width=2, dash=(5, 3),
+                fill=SEL_BLUE, stipple="gray12",
+                tags="brush_source")
+        except Exception:
+            pass
+
     def _activate_brush(self):
         """Boton Copiar formato. Un clic la activa; doble clic
         la deja fija para aplicar varias veces; clic ya activa
@@ -7365,36 +7426,59 @@ class App(tk.Tk):
             self._set_format_bar(dict(self._brush_fmt))
             self._on_format_changed()
             self.set_status(
-                "🖌 Formato copiado aplicado al texto que estás "
+                "Formato copiado aplicado al texto que estás "
                 "editando. Clic fuera guarda como lo dejaste.")
             return
+        if self.tool == "copiar_formato":
+            if doble:
+                self._brush_lock = True
+                self.set_status(
+                    "Copiar formato fijo: aplica las veces "
+                    "que quieras. Esc o el botón otra vez lo "
+                    "apaga.")
+                if self._brush_fmt:
+                    self._brush_banner_show(
+                        "Paso 2 de 2: da clic o arrastra sobre "
+                        "el texto que quieres que se ponga igual"
+                        "  (fijo: varias veces)")
+                else:
+                    self._brush_banner_show(
+                        "Paso 1 de 2: da clic en el texto cuyo "
+                        "formato quieres copiar")
+            else:
+                self._brush_cancel()
+            return
+        # Cada vez que se activa empieza de cero en el Paso 1:
+        # antes conservaba el formato de la vez anterior y el
+        # primer clic APLICABA ese formato viejo sobre el texto
+        # que Luis queria copiar, por eso parecia que no
+        # funcionaba.
+        self._brush_fmt = None
+        self._brush_lock = bool(doble)
         if self.edit_entry is not None:
             # Copiar el formato del texto que esta editando;
             # al cambiar de herramienta la edicion se aplica
             # sola, como ya hacia, y no se pierde nada.
             self._brush_fmt = self._current_format()
-        if self.tool == "copiar_formato":
-            if doble:
-                self._brush_lock = True
-                self.set_status(
-                    "🖌 Copiar formato fijo: aplica las veces "
-                    "que quieras. Esc o el botón otra vez lo "
-                    "apaga.")
-            else:
-                self._brush_lock = False
-                self.set_tool("mano")
-                self.set_status("🖌 Copiar formato apagado.")
-            return
-        self._brush_lock = bool(doble)
         self.set_tool("copiar_formato")
         if self._brush_fmt:
+            self._brush_banner_show(
+                "Paso 2 de 2: da clic o arrastra sobre el "
+                "texto que quieres que se ponga igual")
             self.set_status(
-                "🖌 Ya traes un formato copiado "
+                "Formato copiado del texto que editabas "
                 f"({self._brush_describe(self._brush_fmt)}). "
-                "Da clic o arrastra sobre el texto que quieres "
-                "que se ponga igual. Esc apaga la brocha.")
+                "Ahora da clic o arrastra sobre el texto que "
+                "quieres que se ponga igual.")
         else:
-            self.set_status(TOOL_HINTS["copiar_formato"])
+            self._brush_banner_show(
+                "Paso 1 de 2: da clic en el texto cuyo "
+                "formato quieres copiar")
+            self.set_status(
+                "Copiar formato, Paso 1 de 2: da clic justo "
+                "sobre el texto que te gusta cómo se ve y se "
+                "copia su formato (letra, tamaño, negrita, "
+                "color).")
 
     @staticmethod
     def _brush_describe(fmt):
@@ -7411,12 +7495,14 @@ class App(tk.Tk):
         """Primer clic/arrastre de la brocha: copia el formato
         del texto bajo el cursor (o el dominante del area)."""
         fmt = None
+        source_rect = rect
         if rect is None:
             box = pdfcore.find_text_box_at(
                 self.doc, self.pageno, x, y,
                 tol=6 / self.zoom + 2)
             if box is not None:
                 fmt = dict(box["fmt"])
+                source_rect = box["rect"]
             else:
                 info = pdfcore.find_word_at(
                     self.doc, self.pageno, x, y)
@@ -7431,24 +7517,35 @@ class App(tk.Tk):
                         fmt = dict(word["fmt"])
                     fmt["align"] = info["line"].get("align",
                                                     "left")
+                    source_rect = info["bbox"]
         else:
             info = pdfcore.area_text_info(
                 self.doc, self.pageno, rect)
             if info["words"]:
                 fmt = dict(info["fmt"])
         if fmt is None:
+            self._brush_banner_show(
+                "Paso 1 de 2: ahí no hay texto. Da clic justo "
+                "sobre las palabras que te gustan cómo se ven")
             self.set_status(
-                "🖌 Ahí no hay texto para copiar su formato. "
+                "Ahí no hay texto para copiar su formato. "
                 "Da clic justo sobre las palabras que te "
                 "gustan cómo se ven.")
             return False
         fmt.pop("_width", None)
         self._brush_fmt = fmt
         self._set_format_bar(dict(fmt))
+        if source_rect:
+            self._brush_mark_source(source_rect)
+        self._brush_banner_show(
+            f"✓ Formato copiado ({self._brush_describe(fmt)}). "
+            "Paso 2 de 2: clic en la palabra o arrastra sobre "
+            "el texto que quieres igual")
         self.set_status(
-            f"🖌 Formato copiado: {self._brush_describe(fmt)}. "
-            "Ahora pasa el cursor y da clic, o arrastra, sobre "
-            "el texto que quieres que se ponga igual.")
+            f"Formato copiado: {self._brush_describe(fmt)}. "
+            "Paso 2 de 2: da clic en la palabra, o arrastra "
+            "sobre todo el texto, que quieres que se ponga "
+            "igual. Esc cancela.")
         return True
 
     def _brush_apply_textbox(self, box):
@@ -7486,8 +7583,12 @@ class App(tk.Tk):
             info = pdfcore.find_word_at(
                 self.doc, self.pageno, x, y)
             if info is None:
+                self._brush_banner_show(
+                    "Paso 2 de 2: ahí no hay texto. Da clic "
+                    "justo sobre las palabras o arrastra "
+                    "sobre el texto")
                 self.set_status(
-                    "🖌 Ahí no hay texto para aplicar el "
+                    "Ahí no hay texto para aplicar el "
                     "formato. Da clic justo sobre las palabras.")
                 return False
             # Una palabra suelta puede crecer hacia el espacio
@@ -7519,8 +7620,11 @@ class App(tk.Tk):
                     return self._brush_apply_textbox(box)
         if not n:
             self._rollback_push()
+            self._brush_banner_show(
+                "Paso 2 de 2: en esa área no hay texto. "
+                "Arrastra justo sobre las palabras")
             self.set_status(
-                "🖌 En esa área no hay texto para aplicar el "
+                "En esa área no hay texto para aplicar el "
                 "formato. Arrastra justo sobre las palabras.")
             return False
         self.show_page()
@@ -7536,7 +7640,11 @@ class App(tk.Tk):
     def _brush_after_apply(self, applied):
         # Como Word: un solo uso y la brocha se apaga, salvo
         # que Luis la haya dejado fija con doble clic.
-        if applied and not self._brush_lock:
+        if applied and self._brush_lock:
+            self._brush_banner_show(
+                "✓ Aplicado. Sigue dando clic o arrastrando "
+                "para aplicar otra vez, o Esc para terminar")
+        elif applied:
             mensaje = self.status.cget("text")
             self.set_tool("mano")
             self.set_status(mensaje)
