@@ -1,0 +1,48 @@
+CI GROUP PDF Editor - Figuras tipo Word (nuevo)
+==============================================
+
+En la cinta hay una pestana nueva: FIGURAS.
+
+FIGURAS QUE PUEDES DIBUJAR
+--------------------------
+Rectangulo, cuadro redondeado, circulo/ovalo, linea recta,
+flecha, triangulo, rombo y estrella.
+
+COMO SE DIBUJA
+--------------
+1. Abre tu PDF y entra a la pestana Figuras.
+2. Elige la figura (por ejemplo Rectangulo).
+3. Arrastra sobre la hoja: la figura se ve en vivo mientras
+   arrastras y al soltar queda puesta.
+4. Con la tecla Shift presionada, el cuadrado y el circulo
+   salen perfectos, y la linea/flecha se ajusta a 45 grados.
+
+ESTILO DE LA FIGURA
+-------------------
+En la misma pestana, grupo "Estilo de la figura":
+- Borde: color del contorno (paleta o "Mas..." para cualquier
+  color).
+- Relleno: color de adentro, o "Sin relleno" para que se vea
+  solo el contorno.
+- Grosor: 1, 2, 3 o 5 pt.
+
+MOVER, CAMBIAR Y BORRAR
+-----------------------
+- Al soltarla, la figura queda seleccionada con borde
+  azul fino y circulitos chicos, lista para moverla: solo
+  arrastrala a otro lugar de la hoja. De los circulitos se
+  tira para hacerla mas grande o mas chica.
+- Para soltarla y hacer otra cosa: clic en zona vacia de la
+  hoja, tecla Esc, o cambia de herramienta.
+- Despues, con "Mover figura" (o con cualquier herramienta de
+  figura) haz clic sobre ella para volver a agarrarla.
+- Si cambias borde, relleno o grosor con la figura
+  seleccionada, el cambio se aplica a esa figura.
+- Para borrarla: tecla Supr, boton "Borrar figura" o clic
+  derecho sobre la figura -> Eliminar. Ese menu tambien trae
+  Duplicar, Copiar, Cortar, Color de borde, Relleno, Grosor,
+  Traer al frente y Enviar atras.
+- Todo entra en Deshacer/Rehacer (Ctrl+Z / Ctrl+Y).
+
+Las figuras quedan guardadas dentro del PDF y se ven en
+cualquier lector. Despues de dibujar, guarda con "Guardar".
