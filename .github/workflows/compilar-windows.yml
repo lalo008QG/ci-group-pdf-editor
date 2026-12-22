@@ -1,0 +1,67 @@
+name: Compilar Windows y publicar Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  compilar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Restaurar logos desde assets
+        shell: pwsh
+        run: |
+          foreach ($n in @("logo.png", "logo.ico", "logo_blanco.png")) {
+            $b64 = Get-Content "assets/$n.b64.txt" -Raw
+            [IO.File]::WriteAllBytes($n, [Convert]::FromBase64String($b64))
+          }
+
+      - name: Instalar dependencias
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Compilar exe unico
+        run: >
+          pyinstaller --noconfirm --onefile --windowed
+          --name "CI GROUP PDF Editor"
+          --icon logo.ico
+          --add-data "logo.png;."
+          --add-data "logo.ico;."
+          --add-data "logo_blanco.png;."
+          --collect-all rapidocr
+          --collect-all onnxruntime
+          app.py
+
+      - name: Armar ZIP instalador
+        shell: pwsh
+        run: |
+          $dir = "paquete/CI GROUP PDF Editor"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          $archivos = @("app.py","pdfcore.py","requirements.txt","INSTALAR.bat","INICIAR.bat",
+            "CREAR ACCESO DIRECTO.bat","crear_acceso.ps1","ABRIR PDF CON CI GROUP.bat",
+            "LEEME PRIMERO.txt","FIGURAS.txt","README.txt","logo.png","logo.ico","logo_blanco.png")
+          foreach ($a in $archivos) { Copy-Item $a $dir }
+          Compress-Archive -Path "paquete/CI GROUP PDF Editor" -DestinationPath "CI GROUP PDF Editor - Instalador.zip" -Force
+
+      - name: Publicar Release v1.0.0
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $notas = "CI GROUP PDF Editor v1.0.0 - Creado por Luis Eduardo Quintana Garcia / CI GROUP. Descarga el .exe (una sola aplicacion, sin instalar) o el ZIP instalador. Si Windows muestra el aviso azul de SmartScreen, da clic en Mas informacion y luego Ejecutar de todas formas."
+          gh release view v1.0.0 2>$null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create v1.0.0 --title "CI GROUP PDF Editor v1.0.0" --notes $notas
+          }
+          gh release upload v1.0.0 "dist/CI GROUP PDF Editor.exe" "CI GROUP PDF Editor - Instalador.zip" --clobber
