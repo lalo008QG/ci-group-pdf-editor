@@ -54,14 +54,20 @@ jobs:
           foreach ($a in $archivos) { Copy-Item $a $dir }
           Compress-Archive -Path "paquete/CI GROUP PDF Editor" -DestinationPath "CI GROUP PDF Editor - Instalador.zip" -Force
 
-      - name: Publicar Release v1.0.0
+      - name: Publicar Release segun la version del programa
         shell: pwsh
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          $notas = "CI GROUP PDF Editor v1.0.0 - Creado por Luis Eduardo Quintana Garcia / CI GROUP. Descarga el .exe (una sola aplicacion, sin instalar) o el ZIP instalador. Si Windows muestra el aviso azul de SmartScreen, da clic en Mas informacion y luego Ejecutar de todas formas."
-          gh release view v1.0.0 2>$null
+          $linea = Select-String -Path app.py -Pattern '^APP_VERSION\s*=\s*"([^"]+)"' | Select-Object -First 1
+          if (-not $linea) { throw "No se encontro APP_VERSION en app.py" }
+          $version = $linea.Matches[0].Groups[1].Value
+          $tag = "v$version"
+          $notas = "CI GROUP PDF Editor $tag - Creado por Luis Eduardo Quintana Garcia / CI GROUP. Descarga el .exe (una sola aplicacion, sin instalar) o el ZIP instalador. Si Windows muestra el aviso azul de SmartScreen, da clic en Mas informacion y luego Ejecutar de todas formas."
+          gh release view $tag 2>$null
           if ($LASTEXITCODE -ne 0) {
-            gh release create v1.0.0 --title "CI GROUP PDF Editor v1.0.0" --notes $notas
+            gh release create $tag --title "CI GROUP PDF Editor $tag" --notes $notas
+          } else {
+            gh release edit $tag --title "CI GROUP PDF Editor $tag" --notes $notas
           }
-          gh release upload v1.0.0 "dist/CI GROUP PDF Editor.exe" "CI GROUP PDF Editor - Instalador.zip" --clobber
+          gh release upload $tag "dist/CI GROUP PDF Editor.exe" "CI GROUP PDF Editor - Instalador.zip" --clobber
