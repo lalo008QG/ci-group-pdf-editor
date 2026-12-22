@@ -237,7 +237,7 @@ from PIL import Image, ImageDraw, ImageTk
 import pdfcore
 
 APP_NAME = "CI GROUP PDF Editor"
-APP_VERSION = "1.0.1"
+APP_VERSION = "1.0.2"
 # Actualizaciones: cada Release nuevo en GitHub avisa solo al
 # abrir el programa (en segundo plano, sin trabar ni molestar
 # si no hay internet).
@@ -256,33 +256,37 @@ def _version_tuple(text):
 
 
 def _check_latest_release():
-    """Consulta GitHub Releases. Devuelve dict con version y
-    url de descarga, o None si falla / no hay nada nuevo.
-    Nunca lanza: sin internet, simplemente no molesta."""
-    try:
-        import json
-        import urllib.request
-        req = urllib.request.Request(
-            UPDATE_API_URL,
-            headers={"Accept": "application/vnd.github+json",
-                     "User-Agent": "CI-GROUP-PDF-Editor/"
-                     + APP_VERSION})
-        with urllib.request.urlopen(req, timeout=6) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-        tag = data.get("tag_name") or ""
-        if _version_tuple(tag) <= _version_tuple(APP_VERSION):
-            return None
-        url = data.get("html_url") or UPDATE_DOWNLOAD_URL
-        for asset in data.get("assets") or []:
-            name = (asset.get("name") or "").lower()
-            if name.endswith((".exe", ".zip")):
-                url = asset.get("browser_download_url") or url
-                break
-        return {"version": tag.lstrip("vV"),
-                "url": url,
-                "notes": (data.get("body") or "").strip()}
-    except Exception:
-        return None
+    """Consulta GitHub Releases con reintentos. Devuelve dict
+    con version y url si hay algo nuevo, {} si ya es la mas
+    reciente, o None si la red/API fallo tras reintentar."""
+    import json
+    import time
+    import urllib.request
+    for intento in range(3):
+        try:
+            req = urllib.request.Request(
+                UPDATE_API_URL,
+                headers={"Accept": "application/vnd.github+json",
+                         "User-Agent": "CI-GROUP-PDF-Editor/"
+                         + APP_VERSION})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            tag = data.get("tag_name") or ""
+            if _version_tuple(tag) <= _version_tuple(APP_VERSION):
+                return {}
+            url = data.get("html_url") or UPDATE_DOWNLOAD_URL
+            for asset in data.get("assets") or []:
+                name = (asset.get("name") or "").lower()
+                if name.endswith((".exe", ".zip")):
+                    url = asset.get("browser_download_url") or url
+                    break
+            return {"version": tag.lstrip("vV"),
+                    "url": url,
+                    "notes": (data.get("body") or "").strip()}
+        except Exception:
+            if intento < 2:
+                time.sleep(2)
+    return None
 
 
 # Zoom con el que abre cada PDF (Luis: por defecto 100%, sin
@@ -1815,27 +1819,64 @@ class App(tk.Tk):
         # GitHub hay una version mas nueva, avisa solo. Si no
         # hay internet o falla, no molesta.
         if not os.environ.get("CI_GROUP_NO_UPDATE_CHECK"):
-            self.after(2500, self._check_for_update)
+            self.after(800, self._check_for_update)
 
-    def _check_for_update(self):
+    def _check_for_update(self, manual=False):
+        # El hilo solo consulta la red y deja el resultado en
+        # una cola; el dialogo se abre desde el hilo principal
+        # (Tkinter no es seguro entre hilos: en Windows el
+        # aviso podia perderse en silencio).
+        import queue
         import threading
+        if getattr(self, "_update_checking", False):
+            return
+        self._update_checking = True
+        resultado = queue.Queue()
 
         def work():
-            info = _check_latest_release()
-            if info:
-                try:
-                    self.after(0, lambda: self._show_update(info))
-                except Exception:
-                    pass
+            resultado.put(_check_latest_release())
 
         threading.Thread(target=work, daemon=True).start()
+
+        def poll():
+            try:
+                info = resultado.get_nowait()
+            except queue.Empty:
+                self.after(300, poll)
+                return
+            self._update_checking = False
+            if info:
+                self._show_update(info)
+            elif manual and info is not None:
+                _run_dialog(
+                    self, "CI GROUP",
+                    f"Ya tienes la versión más reciente "
+                    f"(v{APP_VERSION}).",
+                    buttons=[("Aceptar", "ok", True)],
+                    heading="Sin actualizaciones",
+                    kind="info", cancel_value="ok")
+            elif manual:
+                _run_dialog(
+                    self, "CI GROUP",
+                    "No se pudo revisar si hay actualización. "
+                    "Revisa tu internet e inténtalo otra vez.",
+                    buttons=[("Aceptar", "ok", True)],
+                    heading="No se pudo revisar",
+                    kind="info", cancel_value="ok")
+
+        self.after(300, poll)
 
     def _show_update(self, info):
         try:
             if not self.winfo_exists():
                 return
+            # Traer la ventana al frente para que el aviso no
+            # quede atras de otra ventana o de un PDF abierto.
+            self.deiconify()
+            self.lift()
+            self.focus_force()
         except Exception:
-            return
+            pass
         notas = info.get("notes") or ""
         if len(notas) > 400:
             notas = notas[:400].rstrip() + "…"
@@ -2844,6 +2885,8 @@ class App(tk.Tk):
         self._ribbon_button(g, "saveas", "Guardar\ncomo", self.save_as)
         self._ribbon_stack(g, [
             ("lock", "Proteger con contraseña", self.protect_pdf),
+            ("search", "Buscar actualización",
+             lambda: self._check_for_update(manual=True)),
             ("exit", "Salir", self.on_close),
         ])
 
